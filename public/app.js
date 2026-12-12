@@ -1,5 +1,5 @@
 /* WipeGripe frontend: compose → seal (client crypto) → share link; read → decrypt locally. */
-import { sealNote, openNote } from "/crypto.js";
+import { sealNote, openNote, sealWithPassword, openWithPassword } from "/crypto.js";
 
 const $ = (id) => document.getElementById(id);
 const composeView = $("composeView");
@@ -14,6 +14,16 @@ function showBanner(view, message, kind) {
 }
 
 /* ---------- Compose ---------- */
+$("pwdToggle").addEventListener("change", (e) => {
+  $("pwdField").hidden = !e.target.checked;
+  if (e.target.checked) {
+    $("burnToggle").checked = false;
+    $("burnToggle").disabled = true;
+  } else {
+    $("burnToggle").disabled = false;
+  }
+});
+
 const composeForm = $("composeForm");
 composeForm.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -24,8 +34,16 @@ composeForm.addEventListener("submit", async (e) => {
   btn.disabled = true;
   const old = btn.textContent;
   btn.textContent = "Sealing…";
+  const usePassword = $("pwdToggle").checked;
+  const password = $("notePassword").value;
+  if (usePassword && password.length < 6) {
+    showBanner(composeView, "Password needs at least 6 characters.", "error");
+    btn.disabled = false;
+    btn.textContent = old;
+    return;
+  }
   try {
-    const sealed = await sealNote(text);
+    const sealed = usePassword ? await sealWithPassword(text, password) : await sealNote(text);
     const res = await fetch("/api/notes", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -34,17 +52,20 @@ composeForm.addEventListener("submit", async (e) => {
         iv: sealed.iv,
         burnAfterRead: $("burnToggle").checked,
         ttlHours: Number($("ttlSelect").value),
+        ...(sealed.wrappedKey ? { wrappedKey: sealed.wrappedKey, kdfSalt: sealed.kdfSalt } : {}),
       }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || "Could not seal that note.");
-    const link = `${location.origin}/n/${data.id}#k=${sealed.keyFragment}`;
+    const link = `${location.origin}/n/${data.id}#k=${usePassword ? "pwd" : sealed.keyFragment}`;
     $("shareLink").value = link;
     $("shareBox").hidden = false;
     const when = new Date(data.expiresAt);
-    $("shareNote").textContent = $("burnToggle").checked
-      ? `Burn-after-reading note sealed. It destroys itself after the first successful read, and expires for good on ${when.toLocaleString()}. Send the link — whoever opens it needs the full link, key included.`
-      : `Sealed until ${when.toLocaleString()}. Anyone with this exact link can read it until then; without the key in the fragment, the server copy is unreadable noise.`;
+    $("shareNote").textContent = usePassword
+      ? `Password-protected note sealed until ${when.toLocaleString()}. Send the link AND the password by separate channels — the recipient types the password into this page to unlock it. Wrong guesses don't destroy the note; expiry does.`
+      : $("burnToggle").checked
+        ? `Burn-after-reading note sealed. It destroys itself after the first successful read, and expires for good on ${when.toLocaleString()}. Send the link — whoever opens it needs the full link, key included.`
+        : `Sealed until ${when.toLocaleString()}. Anyone with this exact link can read it until then; without the key in the fragment, the server copy is unreadable noise.`;
     showBanner(composeView, "", null);
     $("shareLink").select();
   } catch (err) {
@@ -78,6 +99,8 @@ async function maybeRead() {
   readView.hidden = false;
   const keyFragment = (location.hash.match(/k=([^&]+)/) || [])[1];
   if (!keyFragment) {
+    // Do NOT fetch: for burn-after-reading notes a fetch would destroy the
+    // note before anyone can decrypt it.
     showBanner(readView, "This link is missing its key (the part after #). Without it, nobody — including us — can decrypt the note. Ask the sender for the complete link.", "error");
     return;
   }
@@ -90,15 +113,43 @@ async function maybeRead() {
       return;
     }
     if (!res.ok) throw new Error(data.error || "Could not fetch that note.");
+
+    const renderText = (text) => {
+      $("readText").textContent = text;
+      $("readPaper").hidden = false;
+      const bits = [];
+      if (data.burnAfterRead) bits.push("Burn-after-reading: that was the only read. This note has now been wiped from the server.");
+      bits.push("Expires " + new Date(data.expiresAt).toLocaleString() + ".");
+      showBanner(readView, bits.join(" "), data.burnAfterRead ? "warn" : null);
+      // Scrub any key material from the address bar/history once read.
+      history.replaceState(null, "", location.pathname);
+    };
+
+    if (data.wrappedKey) {
+      // Password-protected: prompt, then unwrap locally. Wrong passwords
+      // don't destroy the note (by design — expiry does).
+      showBanner(readView, "This note is password-protected. Enter the password the sender gave you.", null);
+      const prompt = $("pwdPrompt");
+      prompt.hidden = false;
+      prompt.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          const text = await openWithPassword({
+            ciphertext: data.ciphertext, iv: data.iv,
+            wrappedKey: data.wrappedKey, kdfSalt: data.kdfSalt,
+            password: $("readPassword").value,
+          });
+          prompt.hidden = true;
+          renderText(text);
+        } catch {
+          showBanner(readView, "That password didn't unlock this note. Try again — the note is still sealed until it expires.", "error");
+        }
+      });
+      return;
+    }
+
     const text = await openNote({ ciphertext: data.ciphertext, iv: data.iv, keyFragment });
-    $("readText").textContent = text;
-    $("readPaper").hidden = false;
-    const bits = [];
-    if (data.burnAfterRead) bits.push("Burn-after-reading: that was the only read. This note has now been wiped from the server.");
-    bits.push("Expires " + new Date(data.expiresAt).toLocaleString() + ".");
-    showBanner(readView, bits.join(" "), data.burnAfterRead ? "warn" : null);
-    // Scrub the key from the address bar/history once read.
-    history.replaceState(null, "", location.pathname);
+    renderText(text);
   } catch (e) {
     showBanner(readView, "Couldn't decrypt that note — the link may be damaged or incomplete.", "error");
   }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sealNote, openNote } from '../public/crypto.js';
+import { sealNote, openNote, sealWithPassword, openWithPassword } from '../public/crypto.js';
 import { createNote, readNote } from '../src/index.js';
 
 test('crypto roundtrip preserves unicode text', async () => {
@@ -32,11 +32,22 @@ function fakeDb() {
             const row = limits.get(args[0]);
             return row ? { count: row.count } : null;
           }
-          if (sql.includes('SELECT ciphertext, iv, burn_after_read, expires_at FROM notes')) {
+          if (sql.includes('SELECT') && sql.includes('FROM notes WHERE id')) {
             const row = notes.get(args[0]);
             return row ? { ...row } : null;
           }
           return null;
+        },
+        async all() {
+          // Atomic burn claim: DELETE ... RETURNING removes + returns the row.
+          if (sql.includes('DELETE FROM notes') && sql.includes('RETURNING')) {
+            const [id, nowIso] = args;
+            const row = notes.get(id);
+            if (!row || row.expires_at <= nowIso) return { results: [] };
+            notes.delete(id);
+            return { results: [{ ciphertext: row.ciphertext, iv: row.iv, expires_at: row.expires_at }] };
+          }
+          return { results: [] };
         },
         async run() {
           if (sql.includes('INSERT INTO rate_limits')) {
@@ -51,8 +62,8 @@ function fakeDb() {
             return { success: true };
           }
           if (sql.includes('INSERT INTO notes')) {
-            const [id, ciphertext, iv, burn_after_read, expires_at, created_at] = args;
-            notes.set(id, { ciphertext, iv, burn_after_read, expires_at, created_at });
+            const [id, ciphertext, iv, burn_after_read, expires_at, created_at, wrapped_key, kdf_salt] = args;
+            notes.set(id, { ciphertext, iv, burn_after_read, expires_at, created_at, wrapped_key: wrapped_key ?? null, kdf_salt: kdf_salt ?? null });
             return { success: true };
           }
           if (sql.includes('DELETE FROM notes WHERE id')) { notes.delete(args[0]); return { success: true }; }
@@ -64,6 +75,7 @@ function fakeDb() {
   };
 }
 const postReq = (body) => new Request('https://wipe.gripe/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+const getReq = () => new Request('https://wipe.gripe/api/notes/x');
 
 test('create → read twice (no burn) works and stays encrypted at rest', async () => {
   const db = fakeDb();
@@ -74,12 +86,12 @@ test('create → read twice (no burn) works and stays encrypted at rest', async 
   assert.ok(id);
   const stored = db.notes.get(id);
   assert.ok(!stored.ciphertext.includes('meet me'));
-  const r1 = await readNote({ DB: db }, id);
+  const r1 = await readNote(getReq(), { DB: db }, id);
   assert.equal(r1.status, 200);
   const j1 = await r1.json();
   assert.equal(j1.ciphertext, sealed.ciphertext);
   assert.equal(await openNote({ ciphertext: j1.ciphertext, iv: j1.iv, keyFragment: sealed.keyFragment }), 'meet me at the usual place');
-  const r2 = await readNote({ DB: db }, id);
+  const r2 = await readNote(getReq(), { DB: db }, id);
   assert.equal(r2.status, 200);
 });
 
@@ -88,17 +100,50 @@ test('burn-after-read destroys the note after first read', async () => {
   const sealed = await sealNote('read me once');
   const created = await createNote(postReq({ ciphertext: sealed.ciphertext, iv: sealed.iv, burnAfterRead: true, ttlHours: 24 }), { DB: db });
   const { id } = await created.json();
-  assert.equal((await readNote({ DB: db }, id)).status, 200);
-  assert.equal((await readNote({ DB: db }, id)).status, 404);
+  assert.equal((await readNote(getReq(), { DB: db }, id)).status, 200);
+  assert.equal((await readNote(getReq(), { DB: db }, id)).status, 404);
   assert.equal(db.notes.size, 0);
 });
 
 test('expired notes are refused and deleted', async () => {
   const db = fakeDb();
   db.notes.set('old-note-1', { ciphertext: 'AAAA', iv: 'BBBB', burn_after_read: 0, expires_at: '2000-01-01T00:00:00.000Z', created_at: '2000-01-01T00:00:00.000Z' });
-  const r = await readNote({ DB: db }, 'old-note-1');
+  const r = await readNote(getReq(), { DB: db }, 'old-note-1');
   assert.equal(r.status, 404);
   assert.equal(db.notes.size, 0);
+});
+
+test('password wrap roundtrip; wrong password rejected', async () => {
+  const sealed = await sealWithPassword('the vault code is 1234', 'correct horse battery');
+  assert.equal(await openWithPassword({ ...sealed, password: 'correct horse battery' }), 'the vault code is 1234');
+  await assert.rejects(() => openWithPassword({ ...sealed, password: 'wrong guess' }));
+});
+
+test('password notes: created without burn, readable repeatedly until expiry', async () => {
+  const db = fakeDb();
+  const sealed = await sealWithPassword('vault code inside', 'hunter22');
+  const created = await createNote(postReq({ ciphertext: sealed.ciphertext, iv: sealed.iv, wrappedKey: sealed.wrappedKey, kdfSalt: sealed.kdfSalt, burnAfterRead: true, ttlHours: 24 }), { DB: db });
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  // Burn flag forced off for password notes (server cannot verify passwords).
+  assert.equal(db.notes.get(id).burn_after_read, 0);
+  const r1 = await readNote(getReq(), { DB: db }, id);
+  assert.equal(r1.status, 200);
+  const j1 = await r1.json();
+  assert.equal(j1.burnAfterRead, false);
+  assert.equal(j1.wrappedKey, sealed.wrappedKey);
+  assert.equal(await openWithPassword({ ciphertext: j1.ciphertext, iv: j1.iv, wrappedKey: j1.wrappedKey, kdfSalt: j1.kdfSalt, password: 'hunter22' }), 'vault code inside');
+  assert.equal((await readNote(getReq(), { DB: db }, id)).status, 200); // still there (no burn)
+});
+
+test('concurrent burn reads: exactly one wins', async () => {
+  const db = fakeDb();
+  const sealed = await sealNote('only once');
+  const created = await createNote(postReq({ ciphertext: sealed.ciphertext, iv: sealed.iv, burnAfterRead: true, ttlHours: 24 }), { DB: db });
+  const { id } = await created.json();
+  const [a, b] = await Promise.all([readNote(getReq(), { DB: db }, id), readNote(getReq(), { DB: db }, id)]);
+  const statuses = [a.status, b.status].sort();
+  assert.deepEqual(statuses, [200, 404]);
 });
 
 test('validation: oversize/garbage ciphertext and ttl clamp', async () => {

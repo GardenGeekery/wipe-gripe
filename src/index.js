@@ -53,7 +53,8 @@ const B64_RE = /^[A-Za-z0-9+/=_-]+$/;
 
 async function cleanupExpired(db) {
   try {
-    await db.prepare("DELETE FROM notes WHERE expires_at <= ? LIMIT 200")
+    // IN-subselect form: plain DELETE ... LIMIT is not available on D1.
+    await db.prepare("DELETE FROM notes WHERE id IN (SELECT id FROM notes WHERE expires_at <= ? LIMIT 200)")
       .bind(new Date().toISOString()).run();
   } catch {}
 }
@@ -69,7 +70,13 @@ export async function createNote(request, env) {
   if (!iv || iv.length > 64 || !B64_RE.test(iv)) {
     return fail(400, "Missing encryption IV.", "INVALID_NOTE");
   }
-  const burn = body.burnAfterRead === true ? 1 : 0;
+  // Optional password wrapping: wrappedKey (AES-GCM of the note key under a
+  // PBKDF2-derived KEK, iv-prefixed) + kdfSalt. Password notes never burn on
+  // fetch (the client can't prove a correct password to the server), so the
+  // burn flag is forced off when a wrapped key is present.
+  const wrappedKey = typeof body.wrappedKey === "string" && body.wrappedKey.length > 0 && body.wrappedKey.length <= 4096 && B64_RE.test(body.wrappedKey) ? body.wrappedKey : null;
+  const kdfSalt = typeof body.kdfSalt === "string" && body.kdfSalt.length > 0 && body.kdfSalt.length <= 128 && B64_RE.test(body.kdfSalt) ? body.kdfSalt : null;
+  const burn = body.burnAfterRead === true && !wrappedKey ? 1 : 0;
   const ttlHours = Math.min(MAX_TTL_HOURS, Math.max(1, Math.floor(Number(body.ttlHours) || 24)));
   const vh = await ipHash(request);
   if (!(await hitLimit(env.DB, `post:${vh}`, 30, 3600 * 1000))) {
@@ -80,23 +87,45 @@ export async function createNote(request, env) {
   const now = Date.now();
   const expiresAt = new Date(now + ttlHours * 3600 * 1000).toISOString();
   await env.DB.prepare(
-    "INSERT INTO notes (id, ciphertext, iv, burn_after_read, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-  ).bind(id, ct, iv, burn, expiresAt, new Date(now).toISOString()).run();
+    "INSERT INTO notes (id, ciphertext, iv, burn_after_read, expires_at, created_at, wrapped_key, kdf_salt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(id, ct, iv, burn, expiresAt, new Date(now).toISOString(), wrappedKey, kdfSalt).run();
   return json({ ok: true, id, expiresAt }, 201);
 }
 
-export async function readNote(env, id) {
+export async function readNote(request, env, id) {
   if (!/^[A-Za-z0-9_-]{6,32}$/.test(id)) return fail(404, "That note doesn't exist (or already self-destructed).", "NOT_FOUND");
-  const row = await env.DB.prepare("SELECT ciphertext, iv, burn_after_read, expires_at FROM notes WHERE id = ?").bind(id).first();
+  const vh = await ipHash(request);
+  if (!(await hitLimit(env.DB, `read:${vh}`, 300, 3600 * 1000))) {
+    return fail(429, "Too many reads — give it a little while.", "RATE_LIMITED");
+  }
+  const nowIso = new Date().toISOString();
+  // Peek to learn the note's mode (expiry + burn flag). For burn notes the
+  // authoritative claim is the single DELETE ... RETURNING below: exactly
+  // one concurrent reader can win it, closing the SELECT-then-DELETE race.
+  const row = await env.DB.prepare(
+    "SELECT ciphertext, iv, burn_after_read, expires_at, wrapped_key, kdf_salt FROM notes WHERE id = ?"
+  ).bind(id).first();
   if (!row) return fail(404, "That note doesn't exist (or already self-destructed).", "NOT_FOUND");
   if (Date.parse(row.expires_at) <= Date.now()) {
     await env.DB.prepare("DELETE FROM notes WHERE id = ?").bind(id).run();
     return fail(404, "That note has expired and been wiped.", "NOT_FOUND");
   }
   if (row.burn_after_read === 1) {
-    await env.DB.prepare("DELETE FROM notes WHERE id = ?").bind(id).run();
+    const claimed = await env.DB.prepare(
+      "DELETE FROM notes WHERE id = ? AND expires_at > ? RETURNING ciphertext, iv, expires_at"
+    ).bind(id, nowIso).all();
+    const won = claimed.results?.[0];
+    if (!won) return fail(404, "That note doesn't exist (or already self-destructed).", "NOT_FOUND");
+    return json({ ok: true, ciphertext: won.ciphertext, iv: won.iv, burnAfterRead: true, expiresAt: won.expires_at });
   }
-  return json({ ok: true, ciphertext: row.ciphertext, iv: row.iv, burnAfterRead: row.burn_after_read === 1, expiresAt: row.expires_at });
+  return json({
+    ok: true,
+    ciphertext: row.ciphertext,
+    iv: row.iv,
+    burnAfterRead: false,
+    expiresAt: row.expires_at,
+    ...(row.wrapped_key ? { wrappedKey: row.wrapped_key, kdfSalt: row.kdf_salt } : {}),
+  });
 }
 
 export default {
@@ -106,7 +135,7 @@ export default {
       const createMatch = url.pathname === "/api/notes" && request.method === "POST";
       if (createMatch) return await createNote(request, env);
       const readMatch = /^\/api\/notes\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
-      if (readMatch && request.method === "GET") return await readNote(env, decodeURIComponent(readMatch[1]));
+      if (readMatch && request.method === "GET") return await readNote(request, env, decodeURIComponent(readMatch[1]));
       if (url.pathname === "/api/health" && request.method === "GET") return json({ ok: true, service: "wipe-gripe" });
 
       if (!url.pathname.startsWith("/api/")) {

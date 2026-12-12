@@ -32,6 +32,7 @@
       <textarea id="noteText" rows="7" maxlength="5000" placeholder="Dear diary, today my…" required></textarea>
       <div class="options">
         <label class="check-row"><input type="checkbox" id="burnToggle"> Burn after reading <span class="muted">(destroy after first open)</span></label>
+        <label class="check-row"><input type="checkbox" id="pwdToggle"> Protect with a password <span class="muted">(recipient must type it; note then expires instead of burning)</span></label>
         <label>Expires after
           <select id="ttlSelect">
             <option value="1">1 hour</option>
@@ -39,6 +40,10 @@
             <option value="168">7 days</option>
           </select>
         </label>
+      </div>
+      <div id="pwdField" hidden>
+        <label for="notePassword">Note password <span class="muted">(min. 6 characters — share it separately from the link)</span></label>
+        <input id="notePassword" type="password" autocomplete="new-password" minlength="6" style="width:100%;margin-top:8px;background:var(--panel);border:1.5px solid var(--line);border-radius:12px;color:var(--ink);padding:13px 15px;font:inherit">
       </div>
       <p class="banner" data-banner hidden role="alert"></p>
       <button type="submit" id="sealBtn" class="primary">Seal &amp; create link</button>
@@ -59,6 +64,13 @@
     <p class="eyebrow">SEALED NOTE</p>
     <h1>A note was<br><span class="accent">sealed for you.</span></h1>
     <p class="banner" data-banner role="alert"></p>
+    <form id="pwdPrompt" hidden>
+      <label for="readPassword">This note is password-protected</label>
+      <div class="share-row">
+        <input id="readPassword" type="password" autocomplete="current-password" placeholder="Enter the note password" required>
+        <button type="submit" class="copy-btn">Unlock note</button>
+      </div>
+    </form>
     <article id="readPaper" class="paper" hidden>
       <p id="readText"></p>
     </article>
