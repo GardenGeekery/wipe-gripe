@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /n/
+Disallow: /api/
+Sitemap: https://wipe.gripe/sitemap.xml

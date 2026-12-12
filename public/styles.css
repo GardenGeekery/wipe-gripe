@@ -1,0 +1,45 @@
+:root{--ink:#f0eef4;--muted:#a79fb8;--accent:#ff7a59;--accent-2:#ffb199;--bg:#17141f;--panel:#211c2e;--line:#332c46;--err:#ff8a80;--err-bg:#3a2226;--warn:#ffd27a;--warn-bg:#3a2f18}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.6}
+a{color:inherit}.skip{position:absolute;left:-9999px}.skip:focus{left:12px;top:12px;background:#fff;color:#17141f;padding:8px 14px;z-index:20}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.site-header{display:flex;align-items:center;justify-content:space-between;max-width:900px;margin:auto;padding:20px 24px}
+.brand{font-weight:800;font-size:22px;letter-spacing:-.5px;text-decoration:none;display:flex;align-items:center;gap:10px}
+.brand-mark{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:var(--accent);color:#17141f;font-weight:900}
+.brand-accent{color:var(--accent)}
+nav{display:flex;gap:24px;font-size:14px;font-weight:600}nav a{text-decoration:none;color:var(--muted)}nav a:hover{color:var(--accent-2)}
+main{max-width:900px;margin:auto;padding:0 24px}
+#composeView,#readView{padding:44px 0 10px;max-width:760px}
+.eyebrow{color:var(--accent);font-weight:800;font-size:12px;letter-spacing:2px}
+h1{font-size:clamp(38px,6vw,60px);line-height:1.05;letter-spacing:-1.5px;margin:12px 0 16px}
+h1 .accent{color:var(--accent)}
+.lead{color:var(--muted);font-size:17px;max-width:640px}
+form label{font-weight:700;font-size:14px}
+textarea{width:100%;margin-top:8px;background:var(--panel);border:1.5px solid var(--line);border-radius:14px;color:var(--ink);padding:16px;font:inherit;resize:vertical}
+textarea:focus{border-color:var(--accent);outline:none}
+.options{display:flex;gap:26px;flex-wrap:wrap;align-items:center;margin:16px 0}
+.check-row{display:flex;gap:8px;align-items:center;font-weight:600}
+select{background:var(--panel);color:var(--ink);border:1.5px solid var(--line);border-radius:9px;padding:8px 10px;font:inherit;margin-left:6px}
+.muted{color:var(--muted);font-weight:400}
+.primary{background:var(--accent);color:#17141f;border:0;border-radius:12px;padding:14px 26px;font-weight:800;font-size:16px;cursor:pointer}
+.primary:hover{background:var(--accent-2)}.primary:disabled{opacity:.6;cursor:wait}
+.banner{border-radius:12px;padding:12px 16px;font-size:14px}
+.banner[hidden]{display:none}
+.banner.error{background:var(--err-bg);color:var(--err)}
+.banner.warn{background:var(--warn-bg);color:var(--warn)}
+.share-box{border:1.5px dashed var(--accent);border-radius:16px;padding:22px;margin-top:26px;background:var(--panel)}
+.share-box h2{margin:0 0 10px;font-size:20px}
+.share-row{display:flex;gap:10px;margin-top:8px;flex-wrap:wrap}
+.share-row input{flex:1;min-width:240px;background:var(--bg);border:1.5px solid var(--line);border-radius:10px;color:var(--ink);padding:12px 14px;font:14px monospace}
+.copy-btn{background:var(--accent);color:#17141f;border:0;border-radius:10px;padding:12px 18px;font-weight:800;cursor:pointer}
+.note{color:var(--muted);font-size:14px}
+.text-btn{background:none;border:0;color:var(--accent);font-weight:700;cursor:pointer;padding:0;font-size:15px}
+.paper{background:#fff8ec;color:#2a2118;border-radius:6px;padding:30px 32px;margin:22px 0;box-shadow:0 18px 50px #00000055;transform:rotate(-.4deg)}
+.paper p{margin:0;white-space:pre-wrap;font-size:17px;line-height:1.7}
+.section{padding:56px 0;border-top:1px solid var(--line)}
+.section h2{font-size:clamp(26px,4vw,38px);letter-spacing:-1px;margin:0 0 18px}
+.section p{color:var(--muted);max-width:720px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin-top:20px}
+.grid article{border:1px solid var(--line);border-radius:14px;padding:20px;background:var(--panel)}
+.grid h3{margin:0 0 8px}.grid p{margin:0;font-size:14px}
+footer{max-width:900px;margin:auto;padding:32px 24px 56px;border-top:1px solid var(--line);display:flex;gap:14px;flex-wrap:wrap;justify-content:space-between;color:var(--muted);font-size:13px}
+@media(max-width:640px){.share-row{flex-direction:column}.share-row .copy-btn{width:100%}}

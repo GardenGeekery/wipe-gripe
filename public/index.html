@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#17141f">
+<meta name="description" content="WipeGripe seals your vent in client-side encryption, shares it as a link, then wipes it — after reading, or within days. The key lives in the link, never on our servers.">
+<title>WipeGripe — Write it. Seal it. Wipe it.</title>
+<link rel="canonical" href="https://wipe.gripe/">
+<meta property="og:title" content="WipeGripe — Write it. Seal it. Wipe it.">
+<meta property="og:description" content="Ephemeral encrypted notes: burn after reading, or auto-wipe within days. Ciphertext only on the server.">
+<meta property="og:url" content="https://wipe.gripe/">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://wipe.gripe/og.png">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://wipe.gripe/#website","name":"WipeGripe","url":"https://wipe.gripe/","description":"Ephemeral client-side-encrypted notes that burn after reading or expire automatically."},{"@type":"WebApplication","name":"WipeGripe","url":"https://wipe.gripe/","applicationCategory":"UtilitiesApplication","operatingSystem":"Web browser","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}]}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to main content</a>
+<header class="site-header">
+  <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">W</span>Wipe<span class="brand-accent">Gripe</span></a>
+  <nav aria-label="Main navigation"><a href="#how">How it works</a><a href="#privacy">Privacy</a></nav>
+</header>
+<main id="main">
+  <section id="composeView">
+    <p class="eyebrow">EPHEMERAL ENCRYPTED NOTES</p>
+    <h1>Write it. Seal it.<br><span class="accent">Wipe it.</span></h1>
+    <p class="lead">Get something off your chest — a rant, a confession, the draft you’d never send — seal it with encryption that happens <strong>in your browser</strong>, share the link, and it self-destructs after reading or within days. Our servers only ever hold unreadable ciphertext.</p>
+    <form id="composeForm">
+      <label for="noteText">Your note <span class="muted">(max 5,000 characters)</span></label>
+      <textarea id="noteText" rows="7" maxlength="5000" placeholder="Dear diary, today my…" required></textarea>
+      <div class="options">
+        <label class="check-row"><input type="checkbox" id="burnToggle"> Burn after reading <span class="muted">(destroy after first open)</span></label>
+        <label>Expires after
+          <select id="ttlSelect">
+            <option value="1">1 hour</option>
+            <option value="24" selected>24 hours</option>
+            <option value="168">7 days</option>
+          </select>
+        </label>
+      </div>
+      <p class="banner" data-banner hidden role="alert"></p>
+      <button type="submit" id="sealBtn" class="primary">Seal &amp; create link</button>
+    </form>
+    <div id="shareBox" class="share-box" hidden>
+      <h2>Your sealed link</h2>
+      <label for="shareLink">Share this exact link (key included)</label>
+      <div class="share-row">
+        <input id="shareLink" type="text" readonly>
+        <button type="button" id="copyLinkBtn" class="copy-btn">Copy link</button>
+      </div>
+      <p id="shareNote" class="note" aria-live="polite"></p>
+      <button type="button" id="newNoteBtn" class="text-btn">Seal another note</button>
+    </div>
+  </section>
+
+  <section id="readView" hidden aria-label="Sealed note">
+    <p class="eyebrow">SEALED NOTE</p>
+    <h1>A note was<br><span class="accent">sealed for you.</span></h1>
+    <p class="banner" data-banner role="alert"></p>
+    <article id="readPaper" class="paper" hidden>
+      <p id="readText"></p>
+    </article>
+    <p><a class="text-btn" href="/">Seal a note of your own</a></p>
+  </section>
+
+  <section id="how" class="section">
+    <h2>How the wipe works</h2>
+    <div class="grid">
+      <article><h3>1 · Sealed here</h3><p>Your browser generates a fresh AES-256 key and encrypts the note locally. The key never leaves this tab except inside your share link.</p></article>
+      <article><h3>2 · Ciphertext stored</h3><p>Only scrambled text reaches our server, tagged with an expiry (and optional burn-after-read). We could not read it if we wanted to.</p></article>
+      <article><h3>3 · Read, then gone</h3><p>The recipient’s browser decrypts with the key from the link. Burn-after-reading notes are deleted the moment they’re served; all notes are wiped at expiry.</p></article>
+    </div>
+  </section>
+
+  <section id="privacy" class="section">
+    <h2>Privacy, honestly</h2>
+    <p>Because notes are encrypted client-side, we cannot read, moderate, or recover them — that’s the point, and the limit. The server sees ciphertext, timestamps, and coarse request metadata (like any web service). Links are bearer instruments: anyone holding the full link can read the note until it burns or expires, so paste links into private channels only. Don’t use WipeGripe for threats or anything illegal — encryption protects your privacy, not your liability.</p>
+  </section>
+</main>
+<footer>
+  <span><strong>WipeGripe</strong> — say it, seal it, wipe it.</span>
+  <span>Client-side encryption · No accounts · Nothing readable stored</span>
+  <span>© <span id="year"></span> WipeGripe</span>
+</footer>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

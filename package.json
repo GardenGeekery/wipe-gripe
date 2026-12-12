@@ -1,0 +1,9 @@
+{
+  "name": "wipe-gripe",
+  "private": true,
+  "type": "module",
+  "description": "WipeGripe — ephemeral client-side-encrypted notes (Cloudflare Worker + D1)",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\""
+  }
+}

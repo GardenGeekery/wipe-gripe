@@ -1,0 +1,106 @@
+/* WipeGripe frontend: compose → seal (client crypto) → share link; read → decrypt locally. */
+import { sealNote, openNote } from "/crypto.js";
+
+const $ = (id) => document.getElementById(id);
+const composeView = $("composeView");
+const readView = $("readView");
+$("year").textContent = new Date().getFullYear();
+
+function showBanner(view, message, kind) {
+  const box = view.querySelector("[data-banner]");
+  box.textContent = message || "";
+  box.className = kind ? "banner " + kind : "banner";
+  box.hidden = !message;
+}
+
+/* ---------- Compose ---------- */
+const composeForm = $("composeForm");
+composeForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("noteText").value.trim();
+  if (!text) { showBanner(composeView, "Write something first — gripes included.", "error"); return; }
+  if (text.length > 5000) { showBanner(composeView, "That's over 5,000 characters — trim it down.", "error"); return; }
+  const btn = $("sealBtn");
+  btn.disabled = true;
+  const old = btn.textContent;
+  btn.textContent = "Sealing…";
+  try {
+    const sealed = await sealNote(text);
+    const res = await fetch("/api/notes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        ciphertext: sealed.ciphertext,
+        iv: sealed.iv,
+        burnAfterRead: $("burnToggle").checked,
+        ttlHours: Number($("ttlSelect").value),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Could not seal that note.");
+    const link = `${location.origin}/n/${data.id}#k=${sealed.keyFragment}`;
+    $("shareLink").value = link;
+    $("shareBox").hidden = false;
+    const when = new Date(data.expiresAt);
+    $("shareNote").textContent = $("burnToggle").checked
+      ? `Burn-after-reading note sealed. It destroys itself after the first successful read, and expires for good on ${when.toLocaleString()}. Send the link — whoever opens it needs the full link, key included.`
+      : `Sealed until ${when.toLocaleString()}. Anyone with this exact link can read it until then; without the key in the fragment, the server copy is unreadable noise.`;
+    showBanner(composeView, "", null);
+    $("shareLink").select();
+  } catch (err) {
+    showBanner(composeView, err.message === "Failed to fetch" ? "Couldn't reach the sealing service. Try again in a moment." : err.message, "error");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+});
+
+$("copyLinkBtn").addEventListener("click", async () => {
+  const link = $("shareLink").value;
+  try { await navigator.clipboard.writeText(link); $("shareNote").textContent = "Copied — paste it anywhere private."; }
+  catch {
+    $("shareLink").select();
+    try { document.execCommand("copy"); $("shareNote").textContent = "Copied — paste it anywhere private."; }
+    catch { $("shareNote").textContent = "Select the link and copy it manually."; }
+  }
+});
+$("newNoteBtn").addEventListener("click", () => {
+  $("noteText").value = "";
+  $("shareBox").hidden = true;
+  $("noteText").focus();
+});
+
+/* ---------- Read ---------- */
+async function maybeRead() {
+  const m = /^\/n\/([A-Za-z0-9_-]+)$/.exec(location.pathname);
+  if (!m) return;
+  composeView.hidden = true;
+  readView.hidden = false;
+  const keyFragment = (location.hash.match(/k=([^&]+)/) || [])[1];
+  if (!keyFragment) {
+    showBanner(readView, "This link is missing its key (the part after #). Without it, nobody — including us — can decrypt the note. Ask the sender for the complete link.", "error");
+    return;
+  }
+  showBanner(readView, "Fetching sealed note…", null);
+  try {
+    const res = await fetch("/api/notes/" + encodeURIComponent(m[1]));
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 404) {
+      showBanner(readView, data.error || "That note doesn't exist — it may already have been read (burn-after-reading) or expired.", "error");
+      return;
+    }
+    if (!res.ok) throw new Error(data.error || "Could not fetch that note.");
+    const text = await openNote({ ciphertext: data.ciphertext, iv: data.iv, keyFragment });
+    $("readText").textContent = text;
+    $("readPaper").hidden = false;
+    const bits = [];
+    if (data.burnAfterRead) bits.push("Burn-after-reading: that was the only read. This note has now been wiped from the server.");
+    bits.push("Expires " + new Date(data.expiresAt).toLocaleString() + ".");
+    showBanner(readView, bits.join(" "), data.burnAfterRead ? "warn" : null);
+    // Scrub the key from the address bar/history once read.
+    history.replaceState(null, "", location.pathname);
+  } catch (e) {
+    showBanner(readView, "Couldn't decrypt that note — the link may be damaged or incomplete.", "error");
+  }
+}
+maybeRead();
