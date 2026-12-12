@@ -72,7 +72,7 @@ $("newNoteBtn").addEventListener("click", () => {
 
 /* ---------- Read ---------- */
 async function maybeRead() {
-  const m = /^\/n\/([A-Za-z0-9_-]+)$/.exec(location.pathname);
+  const m = /^\/n\/([A-Za-z0-9_-]+)\/?$/.exec(location.pathname);
   if (!m) return;
   composeView.hidden = true;
   readView.hidden = false;

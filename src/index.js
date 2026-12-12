@@ -112,7 +112,9 @@ export default {
       if (!url.pathname.startsWith("/api/")) {
         if (!env.ASSETS) return json({ error: "Not found", code: "NOT_FOUND" }, 404);
         let assetRes = await env.ASSETS.fetch(request);
-        if (assetRes.status === 404 && request.method === "GET" && !url.pathname.includes(".")) {
+        // Assets may answer 307 (slash normalization) for extensionless app
+        // routes like /n/:id — those (and 404s) fall back to the SPA shell.
+        if ((assetRes.status === 404 || assetRes.status === 307 || assetRes.status === 308) && request.method === "GET" && !url.pathname.includes(".")) {
           assetRes = await env.ASSETS.fetch(new Request(new URL("/index.html", url.origin), request));
         }
         const headers = new Headers(assetRes.headers);
