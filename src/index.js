@@ -92,6 +92,26 @@ export async function createNote(request, env) {
   return json({ ok: true, id, expiresAt }, 201);
 }
 
+// Non-consuming peek: returns mode/expiry metadata WITHOUT claiming the note
+// (and never returns ciphertext or key material). The read page uses this to
+// warn before a burn-after-read fetch destroys the note.
+export async function peekNote(request, env, id) {
+  if (!/^[A-Za-z0-9_-]{6,32}$/.test(id)) return fail(404, "That note doesn't exist (or already self-destructed).", "NOT_FOUND");
+  const vh = await ipHash(request);
+  if (!(await hitLimit(env.DB, `peek:${vh}`, 300, 3600 * 1000))) {
+    return fail(429, "Too many checks — give it a little while.", "RATE_LIMITED");
+  }
+  const row = await env.DB.prepare(
+    "SELECT burn_after_read, expires_at, wrapped_key FROM notes WHERE id = ?"
+  ).bind(id).first();
+  if (!row) return fail(404, "That note doesn't exist (or already self-destructed).", "NOT_FOUND");
+  if (Date.parse(row.expires_at) <= Date.now()) {
+    await env.DB.prepare("DELETE FROM notes WHERE id = ?").bind(id).run();
+    return fail(404, "That note has expired and been wiped.", "NOT_FOUND");
+  }
+  return json({ ok: true, exists: true, burnAfterRead: row.burn_after_read === 1, hasPassword: Boolean(row.wrapped_key), expiresAt: row.expires_at });
+}
+
 export async function readNote(request, env, id) {
   if (!/^[A-Za-z0-9_-]{6,32}$/.test(id)) return fail(404, "That note doesn't exist (or already self-destructed).", "NOT_FOUND");
   const vh = await ipHash(request);
@@ -134,6 +154,8 @@ export default {
     try {
       const createMatch = url.pathname === "/api/notes" && request.method === "POST";
       if (createMatch) return await createNote(request, env);
+      const metaMatch = /^\/api\/notes\/([A-Za-z0-9_-]+)\/meta$/.exec(url.pathname);
+      if (metaMatch && request.method === "GET") return await peekNote(request, env, decodeURIComponent(metaMatch[1]));
       const readMatch = /^\/api\/notes\/([A-Za-z0-9_-]+)$/.exec(url.pathname);
       if (readMatch && request.method === "GET") return await readNote(request, env, decodeURIComponent(readMatch[1]));
       if (url.pathname === "/api/health" && request.method === "GET") return json({ ok: true, service: "wipe-gripe" });

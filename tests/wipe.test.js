@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sealNote, openNote, sealWithPassword, openWithPassword } from '../public/crypto.js';
-import { createNote, readNote } from '../src/index.js';
+import { createNote, readNote, peekNote } from '../src/index.js';
 
 test('crypto roundtrip preserves unicode text', async () => {
   const sealed = await sealNote('Rant: the printer ate my TPS report. Again. 🔥');
@@ -144,6 +144,38 @@ test('concurrent burn reads: exactly one wins', async () => {
   const [a, b] = await Promise.all([readNote(getReq(), { DB: db }, id), readNote(getReq(), { DB: db }, id)]);
   const statuses = [a.status, b.status].sort();
   assert.deepEqual(statuses, [200, 404]);
+});
+
+test('peek reports burn/password mode without consuming the note', async () => {
+  const db = fakeDb();
+  const sealed = await sealNote('peek me');
+  const created = await createNote(postReq({ ciphertext: sealed.ciphertext, iv: sealed.iv, burnAfterRead: true, ttlHours: 24 }), { DB: db });
+  const { id } = await created.json();
+  const peek = await peekNote(getReq(), { DB: db }, id);
+  assert.equal(peek.status, 200);
+  const pj = await peek.json();
+  assert.equal(pj.burnAfterRead, true);
+  assert.equal(pj.hasPassword, false);
+  assert.equal(pj.ciphertext, undefined, 'peek must never return ciphertext');
+  assert.equal(db.notes.has(id), true, 'peek must not consume the note');
+  // The real read still works exactly once afterwards.
+  assert.equal((await readNote(getReq(), { DB: db }, id)).status, 200);
+  assert.equal((await peekNote(getReq(), { DB: db }, id)).status, 404);
+});
+
+test('peek on password note reports hasPassword and no burn; missing/expired 404', async () => {
+  const db = fakeDb();
+  const sealed = await sealWithPassword('vault', 'hunter22');
+  const created = await createNote(postReq({ ciphertext: sealed.ciphertext, iv: sealed.iv, wrappedKey: sealed.wrappedKey, kdfSalt: sealed.kdfSalt, ttlHours: 24 }), { DB: db });
+  const { id } = await created.json();
+  const pj = await (await peekNote(getReq(), { DB: db }, id)).json();
+  assert.equal(pj.hasPassword, true);
+  assert.equal(pj.burnAfterRead, false);
+  assert.equal(pj.wrappedKey, undefined, 'peek must not leak wrapped key material');
+  assert.equal((await peekNote(getReq(), { DB: db }, 'missing1')).status, 404);
+  db.notes.set('old-note-2', { ciphertext: 'AAAA', iv: 'BBBB', burn_after_read: 1, expires_at: '2000-01-01T00:00:00.000Z', created_at: '2000-01-01T00:00:00.000Z', wrapped_key: null, kdf_salt: null });
+  assert.equal((await peekNote(getReq(), { DB: db }, 'old-note-2')).status, 404);
+  assert.equal(db.notes.has('old-note-2'), false, 'expired peek cleans up');
 });
 
 test('validation: oversize/garbage ciphertext and ttl clamp', async () => {

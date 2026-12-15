@@ -104,8 +104,9 @@ async function maybeRead() {
     showBanner(readView, "This link is missing its key (the part after #). Without it, nobody — including us — can decrypt the note. Ask the sender for the complete link.", "error");
     return;
   }
-  showBanner(readView, "Fetching sealed note…", null);
-  try {
+  const fetchAndRender = async () => {
+    showBanner(readView, "Fetching sealed note…", null);
+    try {
     const res = await fetch("/api/notes/" + encodeURIComponent(m[1]));
     const data = await res.json().catch(() => ({}));
     if (res.status === 404) {
@@ -150,8 +151,31 @@ async function maybeRead() {
 
     const text = await openNote({ ciphertext: data.ciphertext, iv: data.iv, keyFragment });
     renderText(text);
+    } catch (e) {
+      showBanner(readView, "Couldn't decrypt that note — the link may be damaged or incomplete.", "error");
+    }
+  };
+  try {
+    const metaRes = await fetch("/api/notes/" + encodeURIComponent(m[1]) + "/meta");
+    const meta = await metaRes.json().catch(() => ({}));
+    if (metaRes.status === 404) {
+      showBanner(readView, meta.error || "That note doesn't exist — it may already have been read (burn-after-reading) or expired.", "error");
+      return;
+    }
+    if (!metaRes.ok) throw new Error(meta.error || "Could not check that note.");
+    if (meta.burnAfterRead) {
+      showBanner(readView, "This is a burn-after-reading note: opening it will permanently wipe it from the server after this read. Make sure you have the complete link (including the key after #) before continuing.", "warn");
+      const btn = document.createElement("button");
+      btn.className = "btn";
+      btn.type = "button";
+      btn.textContent = "Open note — burn after reading";
+      btn.addEventListener("click", () => { btn.remove(); fetchAndRender(); });
+      readView.append(btn);
+      return;
+    }
+    fetchAndRender();
   } catch (e) {
-    showBanner(readView, "Couldn't decrypt that note — the link may be damaged or incomplete.", "error");
+    showBanner(readView, "Couldn't check that note — the link may be damaged or incomplete.", "error");
   }
 }
 maybeRead();
