@@ -1,2 +1,12 @@
 .wrangler/
 node_modules/
+
+# Local secrets — never commit (Session 38 hardening)
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+*credentials*
+vault.key
